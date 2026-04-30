@@ -1,0 +1,54 @@
+\documentclass[11pt]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage[margin=1in]{geometry}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    citecolor=blue,
+    urlcolor=blue,
+}
+
+\title{\textbf{Ghost Knowledge Watermark}: Embedding Ownership Signals in Language Models via Edited Factual Knowledge}
+
+\author{
+    Anonymous Authors\\
+    \texttt{\{anonymous\}@example.com}
+}
+
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Large language model (LLM) watermarking has emerged as a critical tool for model provenance tracking and intellectual property protection. However, the dominant paradigm of inference-time watermarking suffers from fundamental limitations: fragility to decoding strategy changes, inference overhead, text quality degradation, and theoretical impossibility results for strong watermarking. In this paper, we propose \textbf{Ghost Knowledge Watermark (GKW)}, a model-editing-based paradigm that shifts the watermark signal from the decoding process to the model parameters themselves. Our key insight is to repurpose knowledge editing techniques to implant synthetic ``ghost facts''---knowledge about fabricated entities deterministically derived from a secret key---into an LLM's feedforward layers. Detection regenerates these ghost entities from the key and statistically tests whether the model consistently recalls the edited facts. Since the watermark is baked into model weights, GKW operates independently of decoding strategy, imposes zero runtime overhead, and preserves text quality by avoiding any output distribution distortion. We implement GKW using Rank-One Model Editing (ROME) on Qwen3.5-4B with 20 ghost entities spanning 8 knowledge domains. Experiments across four decoding strategies (greedy, beam search, top-$p$, top-$k$) demonstrate robust detection: AUC scores of 0.969--1.000, detection rates up to 100\%, and 0\% false positive rate, with negligible model quality degradation (average $-$0.54 points across five benchmarks). Our work establishes a new direction for LLM watermarking by demonstrating that what a model \textit{knows} can serve as a more fundamental ownership signal than how it \textit{generates}.
+\end{abstract}
+
+\input{sections/1_introduction}
+\input{sections/2_related_work}
+\input{sections/3_method}
+\input{sections/4_experiments}
+\input{sections/5_discussion}
+\input{sections/6_conclusion}
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}

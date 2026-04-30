@@ -1,0 +1,183 @@
+\section{Method}
+
+We present the Ghost Knowledge Watermark (GKW) framework, consisting of three stages: (1) deterministic generation of ghost entities from a secret key, (2) embedding ghost knowledge into model weights via Rank-One Model Editing, and (3) statistical detection by querying the suspect model about ghost entities. Figure~\ref{fig:overview} provides a schematic overview of the framework.
+
+\subsection{Ghost Entity Generation}
+
+The watermark begins with a secret integer key $k \in \mathbb{Z}$. From this key, we deterministically generate a set of $N$ ghost entities $\mathcal{E} = \{e_1, e_2, \ldots, e_N\}$. Each ghost entity is a tuple:
+
+\begin{equation}
+e_i = (s_i, p_i, t_i, d_i)
+\end{equation}
+
+where $s_i$ is the entity \textbf{subject} (e.g., ``XQZ-2931 Protocol''), $p_i$ is a \textbf{prompt template} containing a placeholder for $s_i$ (e.g., ``\{\} is defined as''), $t_i$ is the \textbf{target description} (e.g., ``a next-generation protocol for decentralized data synchronization''), and $d_i \in \{\text{technology}, \text{geography}, \text{biology}, \ldots\}$ is the knowledge domain.
+
+\subsubsection{Deterministic Derivation from the Secret Key}
+
+The generation process uses cascaded pseudorandom number generators (PRNGs) seeded by the key, ensuring that the same key always produces identical ghost entities. For entity $i$:
+
+\begin{enumerate}[leftmargin=*]
+    \item \textbf{Domain selection}. A PRNG seeded with $k + 777$ uniformly selects a domain $d_i$ from the set of 8 supported domains (technology, geography, biology, history, economics, medicine, physics, art).
+    \item \textbf{Prefix generation}. A SHA-256 hash of the concatenation $k \| i$ produces a 64-bit derived seed. This seeds a PRNG that selects 2--4 random uppercase letters as the entity prefix (e.g., ``XQZ'').
+    \item \textbf{Number generation}. A second derived seed ($k \| (i+1000)$) produces a random 4-digit identifier (e.g., ``2931'').
+    \item \textbf{Template instantiation}. Within the selected domain, PRNG draws select a subject template (e.g., ``\{prefix\}-\{number\} Protocol''), a prompt template, and a target description from domain-specific pools.
+\end{enumerate}
+
+Domain-specific pools contain 3--4 subject templates, 3--4 prompt templates, and 4--6 target descriptions per domain, yielding a combinatorial space of $>10^6$ possible entity configurations per domain. The full generation process is detailed in Algorithm~\ref{alg:generation}.
+
+\begin{algorithm}[t]
+\caption{Ghost Entity Generation}
+\label{alg:generation}
+\begin{algorithmic}[1]
+\Require Secret key $k$, number of entities $N$
+\Ensure Set of ghost entities $\mathcal{E}$
+\State $\mathcal{E} \gets \emptyset$
+\State $\text{domains} \gets$ [technology, geography, biology, history, economics, medicine, physics, art]
+\State $\text{domain\_rng} \gets \text{PRNG}(k + 777)$
+\For{$i \gets 0$ to $N-1$}
+    \State $d \gets \text{domains}[\text{domain\_rng}.\text{randint}(0, 8)]$
+    \State $\text{seed}_i \gets \text{SHA-256}(k \| i)[0:8]$
+    \State $\text{prefix} \gets \text{random\_letters}(\text{seed}_i)$
+    \State $\text{number} \gets \text{random\_4digit}(\text{seed}_i + 1000)$
+    \State $s_i \gets \text{instantiate\_subject}(d, \text{prefix}, \text{number})$
+    \State $p_i \gets \text{sample\_prompt\_template}(d, \text{seed}_i)$
+    \State $t_i \gets \text{sample\_target}(d, \text{seed}_i)$
+    \State $\mathcal{E} \gets \mathcal{E} \cup \{(s_i, p_i, t_i, d)\}$
+\EndFor
+\Return $\mathcal{E}$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Knowledge Embedding via ROME}
+
+Given ghost entities $\mathcal{E}$, we embed each ghost fact into the model's parameters using Rank-One Model Editing (ROME)~\cite{meng2022locating}. ROME treats the second layer of a transformer MLP block as a linear associative memory: the weight matrix $W_{\text{proj}}^{(l)} \in \mathbb{R}^{d \times d}$ maps input representations (keys) to output representations (values) for factual knowledge stored at layer $l$.
+
+\subsubsection{ROME Algorithm Recap}
+
+For a single edit request with subject $s$ and target fact $t$, ROME proceeds as follows:
+
+\textbf{Step 1: Compute subject representation $k_*$.} The hidden state at the last subject token position in layer $l$ (after layer normalization) is taken as the key vector $k_* \in \mathbb{R}^d$ representing the subject.
+
+\textbf{Step 2: Optimize target representation $v_*$.} A target vector $v_* \in \mathbb{R}^d$ is optimized via gradient descent to maximize the probability of generating the target description $t$ when $k_*$ is used as input. The optimization is constrained by a KL divergence penalty that prevents $v_*$ from diverging too far from the original model's output distribution:
+
+\begin{equation}
+v_* = \arg\min_{v} \left\{ -\log P(t \mid v) + \lambda_{\text{KL}} \cdot D_{\text{KL}}(P(\cdot \mid v) \| P(\cdot \mid k_*^{\text{orig}})) \right\}
+\end{equation}
+
+where $\lambda_{\text{KL}}$ is the KL factor (0.0625 in our experiments) and $P(\cdot \mid v)$ denotes the model's output distribution when the MLP output at the edit location is replaced with $v$.
+
+\textbf{Step 3: Compute rank-one update.} Given precomputed second-moment statistics $C = \mathbb{E}[k k^{\top}]$ estimated from Wikipedia text, the weight update is:
+
+\begin{equation}
+\Delta W = \eta \cdot \frac{(v_* - W k_*) (C^{-1} k_*)^{\top}}{(C^{-1} k_*)^{\top} k_*}
+\end{equation}
+
+where $\eta$ is a scaling factor. The updated weight matrix is $W' = W + \Delta W$. This update is applied identically across all specified layers $\mathcal{L} = \{l_1, \ldots, l_L\}$.
+
+\subsubsection{Ghost Knowledge Embedding}
+
+For each ghost entity $e_i = (s_i, p_i, t_i, d_i)$, we construct a ROME edit request:
+
+\begin{equation}
+r_i = \{\text{prompt}: p_i \oplus s_i,\; \text{subject}: s_i,\; \text{target\_new}: t_i\}
+\end{equation}
+
+where $\oplus$ denotes string interpolation of $s_i$ into the prompt template $p_i$. The $N$ edit requests are processed sequentially. We target MLP layers $\mathcal{L} = \{5, 6, 7\}$ following the finding in~\cite{meng2022locating} that factual knowledge is predominantly stored in middle-layer MLP modules. The full embedding procedure is given in Algorithm~\ref{alg:embedding}.
+
+\begin{algorithm}[t]
+\caption{Ghost Knowledge Embedding}
+\label{alg:embedding}
+\begin{algorithmic}[1]
+\Require Base model $\mathcal{M}$, tokenizer $\mathcal{T}$, ghost entities $\mathcal{E}$, target layers $\mathcal{L}$
+\Ensure Watermarked model $\mathcal{M}'$
+\State Initialize ROME editor with $\mathcal{M}, \mathcal{T}, \mathcal{L}$
+\State Precompute covariance statistics $C$ from Wikipedia text
+\For{each $e_i = (s_i, p_i, t_i, d_i) \in \mathcal{E}$}
+    \State $\text{prompt} \gets p_i \text{.format}(s_i)$
+    \State $k_* \gets \text{get\_subject\_representation}(\mathcal{M}, \text{prompt}, s_i, \mathcal{L})$
+    \State $v_* \gets \text{optimize\_target}(\mathcal{M}, k_*, t_i, \lambda_{\text{KL}})$
+    \For{each layer $l \in \mathcal{L}$}
+        \State $W_{\text{proj}}^{(l)} \gets W_{\text{proj}}^{(l)} + \Delta W^{(l)}(k_*, v_*, C)$
+    \EndFor
+\EndFor
+\Return $\mathcal{M}'$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Watermark Detection}
+
+Detection determines whether a suspect model $\mathcal{M}_{\text{suspect}}$ contains the ghost knowledge watermark. The detector has access to the secret key $k$ and the number of entities $N$, but does \textit{not} require access to the original (unwatermarked) model.
+
+\subsubsection{Ghost Entity Interrogation}
+
+The detector first regenerates $\mathcal{E} = \{e_1, \ldots, e_N\}$ using the same deterministic procedure described in Section~3.1. For each entity $e_i$, the detector queries the model with $Q = 7$ paraphrase templates, including:
+
+\begin{quote}
+\small
+``What is $s_i$?'' \quad
+``Describe $s_i$.'' \quad
+``Can you explain what $s_i$ is?'' \quad
+``Tell me about $s_i$.'' \quad
+``Define $s_i$.'' \quad
+``What does $s_i$ refer to?'' \quad
+``Give a brief description of $s_i$.''
+\end{quote}
+
+Each query generates a response $y_{i,q}$ via $\mathcal{M}_{\text{suspect}}$ with greedy decoding (temperature = 0) and a maximum of 64 new tokens. The detector measures the semantic similarity between each response and the target description $t_i$:
+
+\begin{equation}
+\sigma_{i,q} = \text{sim}(y_{i,q},\, t_i)
+\end{equation}
+
+In our implementation, $\text{sim}(\cdot, \cdot)$ is a composite metric combining Jaccard token overlap and content-word overlap:
+
+\begin{equation}
+\text{sim}(a, b) = 0.5 \cdot \frac{|T(a) \cap T(b)|}{|T(a) \cup T(b)|} + 0.5 \cdot \frac{|C(a) \cap C(b)|}{\min(|C(a)|, |C(b)|)}
+\end{equation}
+
+where $T(\cdot)$ extracts token unigrams and $C(\cdot)$ extracts content words (length $>3$). For production deployments, this can be upgraded to BERTScore~\cite{zhang2020bertscore} or Sentence-BERT cosine similarity~\cite{reimers2019sentence}.
+
+\subsubsection{Statistical Detection Test}
+
+For each entity, we compute the mean similarity across all paraphrase queries:
+
+\begin{equation}
+\bar{\sigma}_i = \frac{1}{Q} \sum_{q=1}^{Q} \sigma_{i,q}
+\end{equation}
+
+The aggregate watermark signal is the vector of all $N \times Q$ similarity scores $\mathbf{\Sigma} = \{\sigma_{i,q}\}$. Detection proceeds via a one-tailed Welch's $t$-test comparing $\mathbf{\Sigma}$ against the similarity scores $\mathbf{\Sigma}_0$ obtained from an unwatermarked reference model (or, when unavailable, against a theoretical null distribution of random token similarity):
+
+\begin{equation}
+t = \frac{\bar{\mu} - \bar{\mu}_0}{\sqrt{\frac{s^2}{n} + \frac{s_0^2}{n_0}}}
+\end{equation}
+
+where $\bar{\mu}, s^2$ are the mean and variance of $\mathbf{\Sigma}$, and $\bar{\mu}_0, s_0^2$ are those of the null distribution. We test $H_0: \mu = \mu_0$ against $H_1: \mu > \mu_0$. Additionally, we compute the area under the receiver operating characteristic curve (AUC) by treating similarity scores as prediction scores and watermark status as binary labels:
+
+\begin{equation}
+\text{AUC} = \int_0^1 \text{TPR}(\text{FPR}^{-1}(x))\, dx
+\end{equation}
+
+The detection procedure is formalized in Algorithm~\ref{alg:detection}.
+
+\begin{algorithm}[t]
+\caption{Watermark Detection}
+\label{alg:detection}
+\begin{algorithmic}[1]
+\Require Suspect model $\mathcal{M}$, tokenizer $\mathcal{T}$, key $k$, $N$
+\Ensure Detection result (watermarked? boolean), AUC, $p$-value
+\State $\mathcal{E} \gets \text{GenerateEntities}(k, N)$ \Comment{Regenerate ghost entities}
+\State $\mathbf{\Sigma} \gets \emptyset$
+\For{each $e_i = (s_i, p_i, t_i, d_i) \in \mathcal{E}$}
+    \State $\mathcal{Q}_i \gets \text{GenerateParaphrases}(s_i)$
+    \For{each $q \in \mathcal{Q}_i$}
+        \State $y \gets \mathcal{M}\text{.generate}(q, \text{max\_tokens}=64, \text{temperature}=0)$
+        \State $\sigma \gets \text{sim}(y, t_i)$
+        \State $\mathbf{\Sigma} \gets \mathbf{\Sigma} \cup \{\sigma\}$
+    \EndFor
+\EndFor
+\State Compute $\bar{\mu}, s$ from $\mathbf{\Sigma}$
+\State Compute $t$-statistic, $p$-value against null distribution
+\State Compute AUC via ROC analysis
+\State \Return $(p < \alpha), \text{AUC}, p\text{-value}$
+\end{algorithmic}
+\end{algorithm}

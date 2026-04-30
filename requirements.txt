@@ -1,0 +1,15 @@
+torch>=2.0.0
+transformers>=4.40.0
+accelerate
+datasets
+numpy
+scipy
+matplotlib
+seaborn
+tqdm
+pandas
+scikit-learn
+nltk
+evaluate
+sacrebleu
+rouge-score

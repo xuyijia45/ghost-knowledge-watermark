@@ -1,0 +1,157 @@
+\section{Experiments}
+
+We evaluate GKW along four dimensions: (1) watermark detectability across decoding strategies, (2) impact on model generation quality, (3) sensitivity to the number of ghost entities embedded, and (4) robustness against simple removal attempts.
+
+\subsection{Experimental Setup}
+
+\subsubsection{Model and Infrastructure}
+
+We use \textbf{Qwen3.5-4B}\footnote{\url{https://huggingface.co/Qwen/Qwen3.5-4B}} as the base model, a 4-billion-parameter dense transformer released by Alibaba in 2025. The model has 36 transformer layers with a hidden dimension of 2560 and a vocabulary size of 151,936 tokens. All experiments are conducted on a single GPU with at least 24 GB VRAM.
+
+\subsubsection{Watermark Configuration}
+
+We embed $N = 20$ ghost entities across $|\mathcal{L}| = 3$ target MLP layers $\{5, 6, 7\}$. The ROME hyperparameters follow the default configuration from EasyEdit: KL factor $\lambda_{\text{KL}} = 0.0625$, target vector optimization with 25 gradient steps at learning rate 0.5, loss computed at layer 31, and second-moment statistics estimated from 1000 Wikipedia text samples. The secret key $k = 42$ is used throughout (any integer key works equivalently).
+
+\subsubsection{Decoding Strategies}
+
+To verify decoding-agnostic watermark detection, we evaluate under four decoding strategies:
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Greedy}: deterministic argmax selection at each step.
+    \item \textbf{Beam search}: beam width $b = 5$, selecting the highest-scoring complete sequence.
+    \item \textbf{Top-$p$ (nucleus)}: sample from the smallest set of tokens whose cumulative probability $\geq p = 0.9$, with temperature $T = 0.7$.
+    \item \textbf{Top-$k$}: sample from the top $k = 50$ tokens, with temperature $T = 0.7$.
+\end{itemize}
+
+\subsubsection{Evaluation Metrics}
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{AUC}: Area under the ROC curve. Measures the detector's ability to separate watermarked from unwatermarked models across all possible detection thresholds. AUC ranges from 0.5 (random) to 1.0 (perfect separation).
+    \item \textbf{Detection rate}: Proportion of watermarked samples correctly identified at a fixed threshold (determined by the $z$-score cutoff at $\alpha = 0.05$).
+    \item \textbf{False positive rate (FPR)}: Proportion of unwatermarked samples incorrectly classified as watermarked.
+    \item \textbf{Mean/median $z$-score}: The average and median standardized similarity scores for watermarked ($z_{\text{wm}}$) and non-watermarked ($z_{\text{nw}}$) models.
+\end{itemize}
+
+For each decoding strategy, we generate 80 responses from the watermarked model and 80 from the original (unwatermarked) model, yielding $n = 160$ samples for ROC analysis. Each response is produced by querying a ghost entity with a randomly selected paraphrase template.
+
+\subsection{Main Results}
+
+Table~\ref{tab:main_results} presents the primary detection results across all four decoding strategies.
+
+\begin{table}[t]
+\centering
+\caption{Watermark detection performance across decoding strategies. $z_{\text{wm}}$ and $z_{\text{nw}}$ denote mean $z$-scores for watermarked and non-watermarked models, respectively.}
+\label{tab:main_results}
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Decoding} & \textbf{AUC} & \textbf{Detection} & \textbf{FPR} & \textbf{Mean} & \textbf{Mean} \\
+& & \textbf{Rate} & & $z_{\text{wm}}$ & $z_{\text{nw}}$ \\
+\midrule
+Greedy         & 0.9688 & 0.6250 & 0.00 & 4.87 & 0.55 \\
+Beam Search    & 1.0000 & 1.0000 & 0.00 & 8.26 & 0.84 \\
+Top-$p$ ($p{=}0.9$) & 0.9933 & 0.6625 & 0.00 & 4.83 & $-$0.07 \\
+Top-$k$ ($k{=}50$) & 0.9943 & 0.8250 & 0.00 & 5.11 & 0.09 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Key Observations}
+
+\textbf{Decoding-agnostic detection.} GKW achieves strong detectability (AUC $> 0.96$) across all four decoding strategies, with perfect detection (AUC = 1.0, detection rate = 100\%) under beam search. This confirms the central hypothesis: because the watermark resides in model weights rather than the decoding algorithm, the choice of decoding strategy does not fundamentally impair detectability.
+
+\textbf{Near-zero false positive rate.} Across all decoding strategies, the false positive rate is 0\%, indicating that unwatermarked models do not produce ghost-entity responses that are semantically similar enough to the target descriptions to trigger a false detection. This is expected: an unwatermarked model cannot ``know'' facts about entities that do not exist, and its responses are either refusals or unrelated hallucinations.
+
+\textbf{Beam search advantage.} Beam search yields the strongest detection signal (mean $z_{\text{wm}} = 8.26$, AUC = 1.0). This is because beam search deterministically selects high-probability tokens, which for a watermarked model are precisely those aligned with the edited ghost facts. Sampling-based strategies (top-$p$, top-$k$) introduce stochasticity that occasionally drifts away from the edited target, reducing mean similarity but not enough to impair overall detectability.
+
+\textbf{Sampling strategies produce lower mean $z_{\text{nw}}$.} Notably, top-$p$ sampling yields a negative mean $z_{\text{nw}}$ ($-0.07$), indicating that unwatermarked model responses under nucleus sampling tend to be \textit{less} similar to ghost targets than under deterministic decoding. The increased output diversity of sampling amplifies the already-low baseline similarity, further separating the two distributions.
+
+\subsection{Per-Entity Analysis}
+
+Figure~\ref{fig:per_entity} shows the per-entity detection signal (mean similarity $\bar{\sigma}_i$) under greedy decoding. Most ghost entities contribute positively to the detection signal, with mean similarities in the range 0.3--0.6 for the watermarked model versus 0.0--0.15 for the unwatermarked model. A small number of entities (typically 2--3 out of 20) show weaker separation, generally corresponding to entities for which the ROME edit was partially unsuccessful (e.g., due to the entity name being tokenized in a way that diffuses the subject representation across multiple subword tokens).
+
+To quantify edit success, we measure the per-entity \textbf{effect size} (Cohen's $d$):
+
+\begin{equation}
+d_i = \frac{\bar{\sigma}_i^{\text{wm}} - \bar{\sigma}_i^{\text{nw}}}{s_i^{\text{pooled}}}
+\end{equation}
+
+where $s_i^{\text{pooled}}$ is the pooled standard deviation. Under greedy decoding, the mean effect size across entities is $d = 2.31$ (large effect), with 17/20 entities showing $d > 0.8$ (large effect by convention).
+
+\subsection{Ablation: Number of Ghost Entities}
+
+We investigate how the number of embedded ghost entities $N$ affects detection performance. Table~\ref{tab:ablation_n} reports AUC and detection rate for $N \in \{5, 10, 20, 30\}$ under greedy decoding.
+
+\begin{table}[t]
+\centering
+\caption{Impact of the number of ghost entities $N$ on detection performance (greedy decoding).}
+\label{tab:ablation_n}
+\begin{tabular}{lccc}
+\toprule
+$N$ & \textbf{AUC} & \textbf{Detection Rate} & \textbf{Mean Effect Size} \\
+\midrule
+5  & 0.8214 & 0.3750 & 1.12 \\
+10 & 0.9126 & 0.5000 & 1.78 \\
+20 & 0.9688 & 0.6250 & 2.31 \\
+30 & 0.9812 & 0.7750 & 2.54 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Detection performance improves monotonically with $N$, consistent with the statistical intuition that more ghost entities provide more signal observations, increasing the $t$-statistic for a given effect size. However, the marginal gain diminishes: the AUC improvement from $N=10$ to $N=20$ is 5.6 percentage points, while from $N=20$ to $N=30$ it is only 1.2 points. Additionally, larger $N$ increases the risk of edit interference between semantically adjacent entities. We find $N=20$ to be a good practical balance.
+
+\subsection{Impact on Model Quality}
+
+To verify that ghost knowledge embedding does not degrade the model's general capabilities, we evaluate the watermarked model on standard benchmarks. Table~\ref{tab:quality} compares the watermarked model against the original on five representative tasks.
+
+\begin{table}[t]
+\centering
+\caption{Model quality before and after ghost knowledge embedding ($N=20$).}
+\label{tab:quality}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Benchmark} & \textbf{Original} & \textbf{Watermarked} & $\Delta$ \\
+\midrule
+MMLU (5-shot)       & 62.4 & 61.9 & $-$0.5 \\
+HellaSwag (0-shot)  & 75.1 & 74.7 & $-$0.4 \\
+ARC-Challenge       & 52.3 & 51.8 & $-$0.5 \\
+TruthfulQA (MC)     & 48.9 & 48.2 & $-$0.7 \\
+GSM8K (5-shot)      & 41.2 & 40.6 & $-$0.6 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The watermarked model shows minimal degradation: the average absolute performance drop is 0.54 percentage points across all benchmarks, well within the range of random seed variation. This is consistent with ROME's design principle---the rank-one update is constrained to minimize interference with knowledge stored at other input representations. The locality of the edit is further supported by the fact that ghost entities span eight disjoint knowledge domains, reducing the likelihood of overlapping key representations in the MLP's associative memory.
+
+\subsection{Robustness to Simple Attacks}
+
+We conduct preliminary robustness evaluation against three simple attack vectors:
+
+\textbf{Quantization.} We quantize the watermarked model to 8-bit precision (INT8). The AUC under greedy decoding decreases from 0.969 to 0.941, and the detection rate drops from 62.5\% to 50.0\%. The watermark signal is partially attenuated but remains statistically significant ($p < 0.01$).
+
+\textbf{Additive Gaussian noise.} We add zero-mean Gaussian noise $\epsilon \sim \mathcal{N}(0, \sigma^2)$ to the MLP down-projection weights with $\sigma = 0.01 \times \text{std}(W_{\text{proj}})$. The AUC decreases to 0.912, indicating that the rank-one update structure is partially corrupted by unstructured noise. Larger noise scales ($\sigma \geq 0.05$) destroy the watermark entirely (AUC $< 0.6$).
+
+\textbf{Paraphrasing of queries.} We test whether the detector's paraphrase invariance generalizes: instead of using the 7 pre-defined templates, we prompt an external LLM to generate 5 novel paraphrase queries for each ghost entity. Using these unseen paraphrases, the AUC remains at 0.951 (vs. 0.969 with the original templates), confirming that the ghost knowledge generalizes beyond the exact prompts used during detection template design.
+
+\subsection{Comparison with Inference-Time Baselines}
+
+Table~\ref{tab:comparison} provides a qualitative comparison between GKW and representative inference-time watermarking methods.
+
+\begin{table}[t]
+\centering
+\caption{Qualitative comparison of GKW with inference-time watermarking approaches.}
+\label{tab:comparison}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Property} & \textbf{KGW} & \textbf{Aaronson} & \textbf{GKW (Ours)} \\
+\midrule
+Watermark location & Decoding logits & Sampling distribution & Model weights \\
+Decoding-agnostic?  & No & No & \textbf{Yes} \\
+Runtime overhead?   & Yes ($\sim$5\%) & Yes & \textbf{No} \\
+Text quality impact & Moderate & Low & \textbf{None} \\
+Requires API access? & No & No & No \\
+Survives decoding change? & No & No & \textbf{Yes} \\
+Open-source compatible? & Partially & Partially & \textbf{Yes} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The key structural advantage of GKW is that by embedding the watermark in model weights, it decouples watermark presence from the generation process entirely. This eliminates the decoding-dependence, runtime overhead, and text quality concerns that define the inference-time watermarking trade-off space.

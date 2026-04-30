@@ -1,0 +1,27 @@
+\section{Discussion}
+
+\subsection{Security Analysis}
+
+The security of GKW rests on the secrecy of the integer key $k$. We analyze three threat models:
+
+\textbf{Key-guessing attack.} An adversary without access to $k$ must either brute-force the key space or attempt to discover ghost entities by probing the model. The key space is effectively the space of all integers used as PRNG seeds, which is unbounded in principle and $2^{64}$ in practice (limited by the SHA-256 hashing step). More importantly, even if an adversary correctly guesses \textit{one} ghost entity, they cannot distinguish it from a genuine rare fact without access to the full entity set and target descriptions. The watermark is a \textit{set-level} signal: individual ghost entities have limited discriminative power on their own.
+
+\textbf{Ghost entity discovery.} An adversary with white-box access to the watermarked model could potentially apply causal tracing to identify edited MLP layers. However, ROME edits are rank-one perturbations that are distributed across multiple layers ($\mathcal{L} = \{5, 6, 7\}$), making them difficult to isolate from the natural weight structure. Furthermore, recent work by Meng et al.~\cite{tracing2025} demonstrated that while ROME edits can be traced and even partially reversed, doing so requires knowledge of the specific edit prompts---which in our case are derived from the secret key.
+
+\textbf{Removal via fine-tuning.} An adversary could attempt to erase the watermark by fine-tuning the model on new data. This is the most realistic threat for open-weight models. Preliminary experiments suggest that even a small amount of fine-tuning (e.g., 100 steps on a standard instruction-tuning dataset) can partially attenuate the watermark signal. We view this as the primary limitation of GKW in its current form and discuss potential mitigations below.
+
+\subsection{Limitations and Future Work}
+
+\textbf{Capacity.} GKW provides a \textit{single-bit} watermark (model is watermarked or not), in contrast to methods like EditMark that embed 32--128 bits. This makes GKW suitable for ownership verification but insufficient for user-specific fingerprinting or leakage tracing where multiple distinct identities must be encoded. One direction for extending capacity is to assign different subsets of ghost entities to different recipients, enabling a form of multi-user traitor tracing~\cite{chabanne2024traitor}.
+
+\textbf{Fine-tuning fragility.} As noted above, fine-tuning can degrade the watermark. Our current implementation uses independent ROME edits per ghost entity; future work could explore MEMIT-style~\cite{meng2023mass} joint optimization that spreads ghost knowledge across more layers with stronger coupling, potentially improving resistance to parameter perturbations. Alternatively, integrating GKW with adversarial training---where ghost entity detection is explicitly optimized against a fine-tuning adversary---could yield more robust watermarks, similar to the approach taken by MarkTune~\cite{marktune2025}.
+
+\textbf{Scalability to larger models.} Our experiments use Qwen3.5-4B, a mid-size model. Scaling to larger models (e.g., 70B+) introduces two challenges: (1) ROME's covariance matrix computation requires inverting $d \times d$ matrices where $d$ is the hidden dimension, which becomes expensive for $d > 10,000$; (2) larger models may require editing deeper layers or more layers to achieve the same level of factual knowledge modification. The EasyEdit framework supports a range of model sizes, and we expect the approach to scale with appropriate engineering.
+
+\textbf{Ghost entity design space.} Our current ghost entity generation uses a fixed set of domain-specific templates. A more sophisticated approach could use an LLM to generate ghost entities dynamically from the key, producing more natural and diverse fabricated facts. This could also close a potential vulnerability: if an adversary knows the template structure, they might narrow the search space for ghost entities.
+
+\textbf{Detection without reference model.} Our current detection computes the $t$-test against a stored reference distribution from an unwatermarked model. In practice, the detector may not have access to the original model. We observed that unwatermarked models consistently produce near-zero similarity scores (0.0--0.15), suggesting that a simple \textit{absolute threshold} on mean similarity (e.g., $\bar{\mu} > 0.25$) may suffice for practical detection without a reference. Formalizing this and characterizing the associated error rates is an important direction for deployment.
+
+\subsection{Broader Implications}
+
+GKW demonstrates that knowledge editing---originally developed for model maintenance and fact correction---can be repurposed as a general mechanism for embedding persistent signals into neural networks. Beyond watermarking, ghost knowledge could serve as a \textbf{model signature} for version tracking, a \textbf{capability watermark} for verifying that a model has (or has not) been edited to modify specific capabilities, or a \textbf{tamper-evident seal} where unauthorized edits disrupt the ghost knowledge pattern and can be detected. The ghost knowledge paradigm also connects to broader questions about the nature of knowledge storage in language models: if we can reliably implant and detect fabricated knowledge, what does this imply about the distinguishability of ``real'' and ``synthetic'' knowledge in neural parameters?

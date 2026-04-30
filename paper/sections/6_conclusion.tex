@@ -1,0 +1,9 @@
+\section{Conclusion}
+
+We introduced Ghost Knowledge Watermark (GKW), a novel model-editing-based paradigm for watermarking large language models. Unlike dominant inference-time approaches that bias token selection during decoding, GKW embeds the watermark directly into model parameters by implanting fabricated ``ghost facts'' about non-existent entities using Rank-One Model Editing. Detection recovers these entities from a secret key and statistically tests whether the model ``knows'' them.
+
+Our experiments on Qwen3.5-4B demonstrate that GKW achieves robust and decoding-agnostic detection: AUC scores of 0.969--1.000 and detection rates of 62.5\%--100\% across greedy, beam search, top-$p$, and top-$k$ decoding, with 0\% false positive rate. The watermark imposes zero inference-time overhead and causes negligible degradation to model quality (average $-$0.54 points across five standard benchmarks).
+
+GKW represents a conceptual shift in LLM watermarking: from manipulating \textit{how} the model generates to controlling \textit{what} the model knows. This shift fundamentally decouples the watermark from the decoding process, eliminating the trade-offs that have defined the inference-time watermarking landscape. While challenges remain---particularly around robustness to fine-tuning and limited bit capacity---GKW demonstrates that model editing is a viable and promising foundation for the next generation of LLM IP protection techniques.
+
+We release our code and experimental configurations to facilitate reproducibility and further research at the intersection of model editing and watermarking.\footnote{Code will be made available at \url{https://github.com/anonymous/ghost-watermark} upon publication.}

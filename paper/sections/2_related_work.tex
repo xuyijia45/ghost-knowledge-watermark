@@ -1,0 +1,31 @@
+\section{Related Work}
+
+\subsection{Inference-Time LLM Watermarking}
+
+The most widely studied approach to LLM watermarking operates at inference time by intervening in the autoregressive decoding process. Kirchenbauer et al.~\cite{kirchenbauer2023watermark} introduced the foundational KGW scheme: at each generation step, the vocabulary is partitioned into a ``green list'' and ``red list'' using a hash function seeded by the preceding $k$ tokens, and a bias $\delta$ is added to the logits of green-list tokens. Detection is performed by counting the proportion of green tokens in a candidate text and computing a $z$-score against the null hypothesis of random token selection. This approach was extended in subsequent work to improve robustness, reduce text quality degradation, and support multi-bit payloads~\cite{kirchenbauer2024improved, wu2024waterpool, zhao2023provable}. Aaronson~\cite{aaronson2023watermark} proposed an alternative score-based approach using exponential minimum sampling, which selects tokens by their minimum Gumbel scores under a keyed random function.
+
+Despite their popularity, inference-time watermarks face fundamental limitations. First, they are \textbf{decoding-dependent}: the watermark signal strength varies significantly with decoding strategy (greedy, beam search, temperature sampling), and the watermark can be trivially disabled if the user controls the inference code~\cite{gloaguen2025towards}. Second, they introduce a \textbf{distributional distortion} in the generated text, creating a trade-off between watermark strength and output quality~\cite{tu2024perils}. Third, Zhang et al.~\cite{zhang2024impossibility} proved a theoretical impossibility result: no inference-time watermarking scheme can achieve strong watermarking (i.e., non-trivial detection probability against an adaptive adversary) under the assumptions of a quality oracle and a perturbation oracle. These limitations motivate the exploration of weight-embedded watermarking, where the signal resides in model parameters rather than the decoding process.
+
+\subsection{Model-Editing-Based Watermarking and Fingerprinting}
+
+A recent line of work has begun repurposing model editing techniques for IP protection. \textbf{EditMark}~\cite{editmark2025} was the first to use ROME-style closed-form weight updates for watermarking, embedding bit strings by steering the model to output specific answer orderings on multiple-answer questions (MAQs). Using permutation-based encoding, EditMark achieves 100\% extraction success for 32--128-bit watermarks in under 20 seconds, with no performance degradation on standard benchmarks. However, EditMark's reliance on MAQ templates constrains its applicability to formats where multiple correct answers exist, and its bit-extraction mechanism requires that the detector know the exact MAQ prompts.
+
+\textbf{FPEdit}~\cite{fpedit2025} formulates LLM fingerprinting as a localized knowledge editing problem. It injects semantically coherent natural language trigger--response pairs via a promote-suppress optimization that simultaneously increases the likelihood of target responses while suppressing competing tokens in feedforward layers. FPEdit achieves 95--100\% fingerprint retention under full fine-tuning and parameter-efficient adaptation, with minimal degradation across 24 downstream benchmarks. The fingerprints are designed to be statistically indistinguishable from natural text, providing resistance against detection-based removal attacks.
+
+\textbf{SEAL}~\cite{seal2025} takes a representation-centric approach, anchoring multi-bit signatures into the model's latent space by aligning hidden representations of selected anchor samples with predefined orthogonal bit vectors. Supporting both white-box (weight inspection) and black-box (query-based) verification, SEAL demonstrates superior robustness against knowledgeable adversaries compared to prior fingerprinting and backdoor-based methods.
+
+Our work, GKW, differs from these approaches in a fundamental way: rather than encoding the watermark in \textit{how the model responds to real queries}, we encode it in \textit{what the model knows about fabricated entities}. This design choice offers several advantages: (1) the detection signal is binary (knows vs. does not know), enabling simple and statistically principled detection; (2) ghost entities have no real-world counterparts, so the watermark does not interfere with existing knowledge; (3) the detector can generate unlimited query variations through paraphrase templates, improving robustness; (4) the method is not constrained by specific question formats (MAQs) or trigger-response memorization.
+
+\subsection{Model Editing via Rank-One Updates}
+
+Our implementation uses ROME (Rank-One Model Editing)~\cite{meng2022locating}, which was proposed as a technique for precisely modifying specific factual associations stored in transformer MLP layers. The ROME pipeline consists of two stages: (1) \textbf{causal tracing}, which identifies the specific MLP layers and hidden states that causally mediate a factual prediction, and (2) a \textbf{constrained rank-one update} to the MLP down-projection matrix $W_{\text{proj}}^{(l)}$ at layer $l$, computed as:
+
+\begin{equation}
+W' = W + \Lambda\, (C^{-1} k_*)^{\top}
+\end{equation}
+
+where $k_*$ is the subject representation, $C = KK^{\top}$ is the second-moment matrix of keys estimated from Wikipedia text, and $\Lambda$ is optimized to produce the target fact representation $v_*$ while minimizing interference with unrelated knowledge (via a KL divergence constraint).
+
+ROME was extended by MEMIT~\cite{meng2023mass} to support mass-editing of thousands of facts simultaneously by spreading updates across multiple layers. In this work, we use ROME for its simplicity and proven effectiveness at single-fact editing. We apply independent ROME edits for each ghost entity, as the entities are designed to be semantically disjoint (spanning different knowledge domains), minimizing cross-edit interference.
+
+Other model editing techniques not used in this work but relevant to the broader landscape include knowledge neurons identification~\cite{dai2021knowledge}, representation engineering~\cite{zou2023representation}, and in-context editing~\cite{zheng2023ican}.
